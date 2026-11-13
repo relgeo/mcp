@@ -2,8 +2,87 @@ import 'session_bridge.dart';
 
 /// The version of the RelGeo language contract used by the MVP tools.
 const relGeoMvpSpecVersion = '0.5';
+
+/// The compatibility line shared with Core, Language Service, and the host.
+const relGeoCompatibilityLine = relGeoMvpSpecVersion;
+
+/// Legacy versions accepted by Core, but not represented by the pinned MCP
+/// retrieval snapshot. MCP tool calls therefore require the active snapshot.
+const relGeoSupportedLegacySpecVersions = <String>['0.4'];
+const relGeoRegressionOnlySpecVersions = <String>['0.1', '0.2', '0.3'];
 const relGeoLanguageServiceProtocolVersion = '0.2';
 const relGeoPositionEncoding = 'utf-16';
+const relGeoUnsupportedSpecVersionCode = 'UNSUPPORTED_SPEC_VERSION';
+
+enum McpSpecVersionSupport {
+  active,
+  supportedLegacy,
+  regressionOnly,
+  unsupported,
+}
+
+McpSpecVersionSupport classifyMcpSpecVersion(String version) {
+  if (version == relGeoCompatibilityLine) {
+    return McpSpecVersionSupport.active;
+  }
+  if (relGeoSupportedLegacySpecVersions.contains(version)) {
+    return McpSpecVersionSupport.supportedLegacy;
+  }
+  if (relGeoRegressionOnlySpecVersions.contains(version)) {
+    return McpSpecVersionSupport.regressionOnly;
+  }
+  return McpSpecVersionSupport.unsupported;
+}
+
+/// Stable error categories emitted by the MCP adapter.
+enum McpErrorCategory {
+  invalidRequest,
+  unsupportedProtocolVersion,
+  unsupportedSpecVersion,
+  notInitialized,
+  noSession,
+  unavailable,
+  notFound,
+  ownerContract,
+  ownerFailure,
+  ownerBounds,
+  cancelled,
+  stale,
+  internal,
+}
+
+extension McpErrorCategoryJson on McpErrorCategory {
+  String get wireValue {
+    switch (this) {
+      case McpErrorCategory.invalidRequest:
+        return 'invalid-request';
+      case McpErrorCategory.unsupportedProtocolVersion:
+        return 'unsupported-protocol-version';
+      case McpErrorCategory.unsupportedSpecVersion:
+        return 'unsupported-spec-version';
+      case McpErrorCategory.notInitialized:
+        return 'not-initialized';
+      case McpErrorCategory.noSession:
+        return 'no-session';
+      case McpErrorCategory.unavailable:
+        return 'unavailable';
+      case McpErrorCategory.notFound:
+        return 'not-found';
+      case McpErrorCategory.ownerContract:
+        return 'owner-contract';
+      case McpErrorCategory.ownerFailure:
+        return 'owner-failure';
+      case McpErrorCategory.ownerBounds:
+        return 'owner-bounds';
+      case McpErrorCategory.cancelled:
+        return 'cancelled';
+      case McpErrorCategory.stale:
+        return 'stale';
+      case McpErrorCategory.internal:
+        return 'internal';
+    }
+  }
+}
 
 /// Shared response/input bounds for read-only executors.
 class McpReadOnlyBounds {
@@ -51,6 +130,21 @@ class TextRange {
 /// adapter from silently presenting a generated proposal as the active source.
 enum SourceArtifactKind { input, proposal, activeDocument }
 
+enum McpValidationTarget { structural, semantic, resolveReady }
+
+extension McpValidationTargetJson on McpValidationTarget {
+  String get wireValue {
+    switch (this) {
+      case McpValidationTarget.structural:
+        return 'structural';
+      case McpValidationTarget.semantic:
+        return 'semantic';
+      case McpValidationTarget.resolveReady:
+        return 'resolve-ready';
+    }
+  }
+}
+
 /// The provenance of a result or diagnostic. Only [spec] is normative.
 enum McpProvenanceSource {
   spec,
@@ -60,6 +154,28 @@ enum McpProvenanceSource {
   core,
   renderer,
   activeDocument,
+}
+
+extension McpProvenanceSourceJson on McpProvenanceSource {
+  /// Canonical provenance vocabulary shared with Language Service results.
+  String get wireValue {
+    switch (this) {
+      case McpProvenanceSource.spec:
+        return 'spec';
+      case McpProvenanceSource.website:
+        return 'website';
+      case McpProvenanceSource.example:
+        return 'example';
+      case McpProvenanceSource.languageService:
+        return 'language-service';
+      case McpProvenanceSource.core:
+        return 'core';
+      case McpProvenanceSource.renderer:
+        return 'renderer';
+      case McpProvenanceSource.activeDocument:
+        return 'document';
+    }
+  }
 }
 
 class McpProvenance {
@@ -84,7 +200,7 @@ class McpProvenance {
   bool get isNormative => source == McpProvenanceSource.spec;
 
   Map<String, Object> toJson() => <String, Object>{
-    'source': source.name,
+    'source': source.wireValue,
     'sourceUrl': sourceUrl,
     'specVersion': specVersion,
     'revision': revision,
@@ -170,6 +286,75 @@ class McpLanguageServiceIdentity {
     'specVersion': specVersion,
     'positionEncoding': positionEncoding,
     if (sourceRevision != null) 'sourceRevision': sourceRevision!,
+  };
+}
+
+/// Shared context that an adapter can pass across document, language-service,
+/// core, and renderer owners without dropping request identity.
+class McpSharedAuthoringContext {
+  const McpSharedAuthoringContext({
+    required this.identity,
+    required this.sourceKind,
+  });
+
+  final McpLanguageServiceIdentity identity;
+  final SourceArtifactKind sourceKind;
+
+  Map<String, Object> toJson() => <String, Object>{
+    'identity': identity.toJson(),
+    'sourceKind': sourceKind.name,
+  };
+
+  bool matches(McpSharedAuthoringContext other) =>
+      sourceKind == other.sourceKind &&
+      identity.documentId == other.identity.documentId &&
+      identity.version == other.identity.version &&
+      identity.requestId == other.identity.requestId &&
+      identity.specVersion == other.identity.specVersion &&
+      identity.sourceRevision == other.identity.sourceRevision;
+}
+
+/// Transport-neutral profile metadata. Concrete servers may implement either
+/// profile, but must not silently turn the loopback-only profile into remote
+/// exposure.
+enum McpTransportProfile { stdio, streamableHttpLoopback }
+
+extension McpTransportProfileJson on McpTransportProfile {
+  String get wireValue {
+    switch (this) {
+      case McpTransportProfile.stdio:
+        return 'stdio';
+      case McpTransportProfile.streamableHttpLoopback:
+        return 'streamable-http-loopback';
+    }
+  }
+}
+
+class McpTransportContract {
+  const McpTransportContract({
+    required this.profile,
+    this.protocolVersion = '2025-11-25',
+    this.allowRemoteClients = false,
+  });
+
+  final McpTransportProfile profile;
+  final String protocolVersion;
+  final bool allowRemoteClients;
+
+  List<String> validate() {
+    final errors = <String>[];
+    if (protocolVersion.isEmpty) errors.add('protocolVersion is required');
+    if (profile == McpTransportProfile.streamableHttpLoopback &&
+        allowRemoteClients) {
+      errors.add('loopback HTTP transport cannot allow remote clients');
+    }
+    return List<String>.unmodifiable(errors);
+  }
+
+  Map<String, Object> toJson() => <String, Object>{
+    'profile': profile.wireValue,
+    'protocolVersion': protocolVersion,
+    'allowRemoteClients': allowRemoteClients,
   };
 }
 
@@ -512,6 +697,36 @@ class SourceProposal {
   final String? rationale;
   final List<McpProvenance> basedOn;
 
+  /// Validates the provenance chain before a proposal crosses into another
+  /// owner or an edit-session boundary. Empty chains remain valid for
+  /// intentionally ungrounded drafts; when a chain is present every entry
+  /// must describe the requested spec version.
+  void validateForRequest({
+    required String specVersion,
+    bool requireNormativeBasis = false,
+  }) {
+    if (source.isEmpty || summary.isEmpty) {
+      throw const FormatException(
+        'Source proposals require source and summary',
+      );
+    }
+    var hasNormativeBasis = false;
+    for (final provenance in basedOn) {
+      if (provenance.specVersion != specVersion) {
+        throw FormatException(
+          'Proposal provenance specVersion must match the request: '
+          '${provenance.specVersion} != $specVersion',
+        );
+      }
+      if (provenance.isNormative) hasNormativeBasis = true;
+    }
+    if (requireNormativeBasis && !hasNormativeBasis) {
+      throw const FormatException(
+        'Proposal requires at least one normative provenance entry',
+      );
+    }
+  }
+
   Map<String, Object?> toJson() => <String, Object?>{
     'kind': SourceArtifactKind.proposal.name,
     'source': source,
@@ -606,6 +821,7 @@ class ValidateSourceInput {
     required this.source,
     this.sourceKind = SourceArtifactKind.input,
     this.specVersion = relGeoMvpSpecVersion,
+    this.validationTarget = McpValidationTarget.structural,
     this.includeInfo = false,
     this.identity,
   });
@@ -613,6 +829,7 @@ class ValidateSourceInput {
   final String source;
   final SourceArtifactKind sourceKind;
   final String specVersion;
+  final McpValidationTarget validationTarget;
   final bool includeInfo;
   final McpLanguageServiceIdentity? identity;
 
@@ -620,6 +837,7 @@ class ValidateSourceInput {
     'source': source,
     'sourceKind': sourceKind.name,
     'specVersion': specVersion,
+    'validationTarget': validationTarget.wireValue,
     'includeInfo': includeInfo,
     if (identity != null) 'identity': identity!.toJson(),
   };
@@ -651,18 +869,27 @@ class RenderSourceInput {
     required this.source,
     this.format = RenderFormat.svg,
     this.sheetId,
+    this.viewId,
+    this.sourceKind = SourceArtifactKind.input,
+    this.identity,
     this.specVersion = relGeoMvpSpecVersion,
   });
 
   final String source;
   final RenderFormat format;
   final String? sheetId;
+  final String? viewId;
+  final SourceArtifactKind sourceKind;
+  final McpLanguageServiceIdentity? identity;
   final String specVersion;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'source': source,
     'format': format.name,
     'sheetId': sheetId,
+    'viewId': viewId,
+    'sourceKind': sourceKind.name,
+    if (identity != null) 'identity': identity!.toJson(),
     'specVersion': specVersion,
   };
 }
@@ -695,12 +922,176 @@ class RelGeoDiagnostic {
     'message': message,
     'severity': severity.name,
     'range': range?.toJson(),
-    'origin': origin.name,
+    'origin': origin.wireValue,
     if (phase != null) 'phase': phase!,
     if (path != null) 'path': path!,
     if (mode != null) 'mode': mode!,
     'provenance': provenance?.toJson(),
   };
+}
+
+/// Explicit producer-side diagnostic fields accepted by the MCP adapter.
+///
+/// Core and language-service owners can map their native diagnostic objects to
+/// this DTO without losing normative code, range, origin, phase, path, or the
+/// revision that produced the result. Provenance is required here so a
+/// producer-backed result cannot silently cross the MCP boundary untraceable.
+class McpProducerDiagnostic {
+  const McpProducerDiagnostic({
+    required this.code,
+    required this.message,
+    required this.severity,
+    required this.origin,
+    required this.provenance,
+    this.range,
+    this.phase,
+    this.path,
+    this.mode,
+  });
+
+  final String code;
+  final String message;
+  final DiagnosticSeverity severity;
+  final McpProvenanceSource origin;
+  final McpProvenance provenance;
+  final TextRange? range;
+  final String? phase;
+  final String? path;
+  final String? mode;
+
+  RelGeoDiagnostic toMcpDiagnostic() => RelGeoDiagnostic(
+    code: code,
+    message: message,
+    severity: severity,
+    origin: origin,
+    range: range,
+    phase: phase,
+    path: path,
+    mode: mode,
+    provenance: provenance,
+  );
+}
+
+/// Producer validation result mapped into the lossless MCP validation DTO.
+class McpProducerValidationResult {
+  const McpProducerValidationResult({
+    required this.source,
+    required this.sourceKind,
+    required this.valid,
+    required this.specVersion,
+    required this.provenance,
+    required this.diagnostics,
+    this.identity,
+    this.readiness,
+    this.recoveryState,
+  });
+
+  final String source;
+  final SourceArtifactKind sourceKind;
+  final bool valid;
+  final String specVersion;
+  final McpProvenance provenance;
+  final List<McpProducerDiagnostic> diagnostics;
+  final McpLanguageServiceIdentity? identity;
+  final String? readiness;
+  final String? recoveryState;
+
+  ValidationResult toMcpResult() => ValidationResult(
+    source: source,
+    sourceKind: sourceKind,
+    valid: valid,
+    specVersion: specVersion,
+    diagnostics: diagnostics
+        .map((diagnostic) => diagnostic.toMcpDiagnostic())
+        .toList(growable: false),
+    provenance: provenance,
+    identity: identity,
+    readiness: readiness,
+    recoveryState: recoveryState,
+  );
+}
+
+/// Explicit producer-side completion proposal. Each proposal carries the
+/// ordered provenance chain used by the language-service producer.
+class McpProducerCompletionProposal {
+  const McpProducerCompletionProposal({
+    required this.label,
+    required this.insertText,
+    required this.kind,
+    required this.basedOn,
+    this.detail,
+    this.documentation,
+    this.replacementRange,
+  });
+
+  final String label;
+  final String insertText;
+  final String kind;
+  final List<McpProvenance> basedOn;
+  final String? detail;
+  final String? documentation;
+  final TextRange? replacementRange;
+
+  CompletionProposal toMcpProposal() => CompletionProposal(
+    label: label,
+    insertText: insertText,
+    kind: kind,
+    detail: detail,
+    documentation: documentation,
+    replacementRange: replacementRange,
+    basedOn: List<McpProvenance>.unmodifiable(basedOn),
+  );
+}
+
+/// Producer completion result mapped into the MCP completion DTO.
+class McpProducerCompletionResult {
+  const McpProducerCompletionResult({required this.items, this.identity});
+
+  final List<McpProducerCompletionProposal> items;
+  final McpLanguageServiceIdentity? identity;
+
+  CompletionResult toMcpResult() => CompletionResult(
+    items: items.map((item) => item.toMcpProposal()).toList(growable: false),
+    identity: identity,
+  );
+}
+
+/// Lossless domain failure envelope used when Core/Language Service/renderer
+/// owners cross the MCP boundary. It preserves the fields needed to explain a
+/// failure without making the adapter the semantic owner.
+class McpDomainError {
+  const McpDomainError({
+    required this.code,
+    required this.message,
+    required this.severity,
+    required this.origin,
+    this.range,
+    this.phase,
+    this.path,
+    this.provenance,
+  });
+
+  final String code;
+  final String message;
+  final DiagnosticSeverity severity;
+  final McpProvenanceSource origin;
+  final TextRange? range;
+  final String? phase;
+  final String? path;
+  final McpProvenance? provenance;
+
+  RelGeoDiagnostic toDiagnostic() => RelGeoDiagnostic(
+    code: code,
+    message: message,
+    severity: severity,
+    origin: origin,
+    range: range,
+    phase: phase,
+    path: path,
+    provenance: provenance,
+  );
+
+  Map<String, Object?> toJson() => toDiagnostic().toJson();
 }
 
 class McpDiagnosticDefinition {
@@ -806,6 +1197,8 @@ class ExampleResult {
     required this.source,
     required this.provenance,
     this.description,
+    this.semanticallyValid,
+    this.validationProvenance,
   });
 
   final String exampleId;
@@ -814,12 +1207,20 @@ class ExampleResult {
   final String? description;
   final McpProvenance provenance;
 
+  /// Null means the example owner did not make a semantic-validity claim.
+  /// The adapter never upgrades that absence into a success claim.
+  final bool? semanticallyValid;
+  final McpProvenance? validationProvenance;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'exampleId': exampleId,
     'title': title,
     'source': source,
     'description': description,
     'provenance': provenance.toJson(),
+    if (semanticallyValid != null) 'semanticallyValid': semanticallyValid!,
+    if (validationProvenance != null)
+      'validationProvenance': validationProvenance!.toJson(),
   };
 }
 
@@ -841,6 +1242,7 @@ class CompletionProposal {
     this.detail,
     this.documentation,
     this.replacementRange,
+    this.basedOn = const <McpProvenance>[],
   });
 
   final String label;
@@ -850,6 +1252,10 @@ class CompletionProposal {
   final String? documentation;
   final TextRange? replacementRange;
 
+  /// Ordered sources used to derive this proposal. This is explanatory
+  /// provenance and is never an applied-edit instruction.
+  final List<McpProvenance> basedOn;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'kind': 'completion-proposal',
     'label': label,
@@ -858,6 +1264,7 @@ class CompletionProposal {
     'detail': detail,
     'documentation': documentation,
     'replacementRange': replacementRange?.toJson(),
+    'basedOn': basedOn.map((item) => item.toJson()).toList(),
   };
 }
 
@@ -934,11 +1341,13 @@ class ValidationResult {
 }
 
 class DiagnosticExplanationResult {
-  const DiagnosticExplanationResult({required this.documentation});
+  const DiagnosticExplanationResult({required this.documentation, this.code});
 
   final DocumentationResult documentation;
+  final String? code;
 
   Map<String, Object> toJson() => <String, Object>{
+    if (code != null) 'code': code!,
     'documentation': documentation.toJson(),
   };
 }
@@ -948,16 +1357,63 @@ class RenderResult {
     required this.format,
     required this.content,
     required this.provenance,
+    this.sheetId,
+    this.viewId,
+    this.identity,
   });
 
   final RenderFormat format;
   final String content;
   final McpProvenance provenance;
+  final String? sheetId;
+  final String? viewId;
+  final McpLanguageServiceIdentity? identity;
+
+  /// Preserves a requested render target when the owner returns a legacy
+  /// result without one. The dispatcher still rejects an explicit mismatch.
+  RenderResult withSheetIdIfMissing(String? requestedSheetId) {
+    if (sheetId != null || requestedSheetId == null) return this;
+    return RenderResult(
+      format: format,
+      content: content,
+      provenance: provenance,
+      sheetId: requestedSheetId,
+      viewId: viewId,
+      identity: identity,
+    );
+  }
+
+  RenderResult withViewIdIfMissing(String? requestedViewId) {
+    if (viewId != null || requestedViewId == null) return this;
+    return RenderResult(
+      format: format,
+      content: content,
+      provenance: provenance,
+      sheetId: sheetId,
+      viewId: requestedViewId,
+      identity: identity,
+    );
+  }
+
+  RenderResult withIdentityIfMissing(McpLanguageServiceIdentity? value) {
+    if (identity != null || value == null) return this;
+    return RenderResult(
+      format: format,
+      content: content,
+      provenance: provenance,
+      sheetId: sheetId,
+      viewId: viewId,
+      identity: value,
+    );
+  }
 
   Map<String, Object> toJson() => <String, Object>{
     'format': format.name,
     'content': content,
     'provenance': provenance.toJson(),
+    if (sheetId != null) 'sheetId': sheetId!,
+    if (viewId != null) 'viewId': viewId!,
+    if (identity != null) 'identity': identity!.toJson(),
   };
 }
 
@@ -1349,6 +1805,11 @@ const relGeoMvpToolContracts = <RelGeoToolContract>[
           'default': 'input',
         },
         'specVersion': <String, Object?>{'type': 'string', 'default': '0.5'},
+        'validationTarget': <String, Object?>{
+          'type': 'string',
+          'enum': <String>['structural', 'semantic', 'resolve-ready'],
+          'default': 'structural',
+        },
         'includeInfo': <String, Object?>{'type': 'boolean', 'default': false},
         'identity': <String, Object?>{
           'type': 'object',

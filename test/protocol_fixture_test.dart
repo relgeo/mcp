@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:test/test.dart';
 
 import '../tool/protocol_fixture.dart';
@@ -104,6 +107,25 @@ void main() {
         'method': 'tools/list',
       }),
       isNotNull,
+    );
+  });
+
+  test('setup compatibility fixture pins local and unavailable boundaries', () {
+    final fixtureFile =
+        File('../fixtures/mcp/setup-operations-compatibility-cases.json');
+    expect(fixtureFile.existsSync(), isTrue);
+
+    final fixture =
+        jsonDecode(fixtureFile.readAsStringSync()) as Map<String, dynamic>;
+    expect(fixture['schemaVersion'], 'mcp-setup-operations-compatibility/v1');
+    expect(fixture['compatibilityLine'], '0.5');
+    expect(fixture['protocolVersion'], '2025-11-25');
+    expect((fixture['cases'] as List<dynamic>), hasLength(5));
+    expect(
+      (fixture['cases'] as List<dynamic>).any(
+        (entry) => entry['expected'] == 'environment-unavailable-deferred',
+      ),
+      isTrue,
     );
   });
 }

@@ -95,6 +95,10 @@ RelGeoMcpToolHandlers _handlers({
 );
 
 class _Bridge implements RelGeoAgentBridge {
+  _Bridge({this.applyResult});
+
+  final DocumentEditResult Function(DocumentEditProposal proposal)? applyResult;
+
   @override
   Future<ActiveDocumentSnapshot?> getActiveDocument() async =>
       const ActiveDocumentSnapshot(
@@ -118,7 +122,9 @@ class _Bridge implements RelGeoAgentBridge {
   @override
   Future<DocumentEditResult> applyDocumentEdit(
     DocumentEditProposal proposal,
-  ) async => DocumentEditResult.rejected(message: proposal.summary);
+  ) async =>
+      applyResult?.call(proposal) ??
+      DocumentEditResult.rejected(message: proposal.summary);
 
   @override
   Future<DocumentEditResult> applyDocumentEditGuarded(
@@ -136,6 +142,11 @@ class _Bridge implements RelGeoAgentBridge {
     proposal: proposal,
     snapshot: (await getActiveDocument())!,
   );
+}
+
+class _NoSessionBridge extends _Bridge {
+  @override
+  Future<ActiveDocumentSnapshot?> getActiveDocument() async => null;
 }
 
 class _CancellableBridge implements RelGeoAgentBridge {
@@ -264,6 +275,7 @@ Rect uses width and height.''',
     final validation = await dispatcher.call('relgeo_validate_source', {
       'source': 'objects: {}',
       'sourceKind': 'proposal',
+      'validationTarget': 'semantic',
     });
     final explanation = await dispatcher.call('relgeo_explain_diagnostic', {
       'code': 'RG001',
@@ -287,6 +299,133 @@ Rect uses width and height.''',
     expect(render['format'], 'svg');
     expect((render['provenance'] as Map)['revision'], 'test-spec-revision');
   });
+
+  test('dispatcher preserves an explicit render sheet target', () async {
+    final dispatcher = RelGeoMcpToolDispatcher(
+      _handlers(
+        renderSource: (_) => const RenderResult(
+          format: RenderFormat.svg,
+          content: '<svg />',
+          provenance: _specProvenance,
+        ),
+      ),
+    );
+
+    final result = await dispatcher.call('relgeo_render_source', {
+      'source': 'objects: {}',
+      'sheetId': 'sheet-a',
+    });
+
+    expect(result['sheetId'], 'sheet-a');
+  });
+
+  test('dispatcher rejects an owner render result for another sheet', () async {
+    final dispatcher = RelGeoMcpToolDispatcher(
+      _handlers(
+        renderSource: (_) => const RenderResult(
+          format: RenderFormat.svg,
+          content: '<svg />',
+          provenance: _specProvenance,
+          sheetId: 'sheet-b',
+        ),
+      ),
+    );
+
+    await expectLater(
+      dispatcher.call('relgeo_render_source', {
+        'source': 'objects: {}',
+        'sheetId': 'sheet-a',
+      }),
+      throwsA(
+        isA<McpDispatchException>().having(
+          (error) => error.category,
+          'category',
+          McpErrorCategory.ownerContract,
+        ),
+      ),
+    );
+  });
+
+  test(
+    'dispatcher preserves and guards an explicit render view target',
+    () async {
+      final dispatcher = RelGeoMcpToolDispatcher(
+        _handlers(
+          renderSource: (_) => const RenderResult(
+            format: RenderFormat.svg,
+            content: '<svg />',
+            provenance: _specProvenance,
+            sheetId: 'sheet-a',
+            viewId: 'view-a',
+          ),
+        ),
+      );
+
+      final result = await dispatcher.call('relgeo_render_source', {
+        'source': 'objects: {}',
+        'sheetId': 'sheet-a',
+        'viewId': 'view-a',
+      });
+      expect(result['sheetId'], 'sheet-a');
+      expect(result['viewId'], 'view-a');
+
+      final mismatched = RelGeoMcpToolDispatcher(
+        _handlers(
+          renderSource: (_) => const RenderResult(
+            format: RenderFormat.svg,
+            content: '<svg />',
+            provenance: _specProvenance,
+            viewId: 'view-b',
+          ),
+        ),
+      );
+      await expectLater(
+        mismatched.call('relgeo_render_source', {
+          'source': 'objects: {}',
+          'viewId': 'view-a',
+        }),
+        throwsA(
+          isA<McpDispatchException>().having(
+            (error) => error.category,
+            'category',
+            McpErrorCategory.ownerContract,
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'dispatcher rejects an example explicitly marked semantically invalid',
+    () async {
+      final dispatcher = RelGeoMcpToolDispatcher(
+        _handlers(
+          getExamples: (_) => const ExamplesResult(
+            examples: <ExampleResult>[
+              ExampleResult(
+                exampleId: 'invalid',
+                title: 'Invalid',
+                source: 'objects: {}',
+                semanticallyValid: false,
+                provenance: _specProvenance,
+              ),
+            ],
+          ),
+        ),
+      );
+
+      await expectLater(
+        dispatcher.call('relgeo_get_examples', {'exampleId': 'invalid'}),
+        throwsA(
+          isA<McpDispatchException>().having(
+            (error) => error.category,
+            'category',
+            McpErrorCategory.ownerContract,
+          ),
+        ),
+      );
+    },
+  );
 
   test('dispatcher rejects invalid arguments before invoking owners', () async {
     final dispatcher = RelGeoMcpToolDispatcher(_handlers());
@@ -324,6 +463,43 @@ Rect uses width and height.''',
     await expectLater(
       dispatcher.call('relgeo_find_syntax', <Object, Object?>{1: 'objects'}),
       throwsA(isA<McpDispatchException>()),
+    );
+    await expectLater(
+      dispatcher.call('relgeo_validate_source', {
+        'source': 'objects: {}',
+        'validationTarget': 'not-a-target',
+      }),
+      throwsA(
+        isA<McpDispatchException>().having(
+          (error) => error.category,
+          'category',
+          McpErrorCategory.invalidRequest,
+        ),
+      ),
+    );
+    await expectLater(
+      dispatcher.call('relgeo_validate_source', {
+        'source': 'objects: {}',
+        'identity': {
+          'documentId': 'doc-1',
+          'version': 1,
+          'requestId': 'req-1',
+          'specVersion': '0.6',
+        },
+      }),
+      throwsA(
+        isA<McpDispatchException>()
+            .having(
+              (error) => error.category,
+              'category',
+              McpErrorCategory.invalidRequest,
+            )
+            .having(
+              (error) => error.data?['identitySpecVersion'],
+              'identity spec version',
+              '0.6',
+            ),
+      ),
     );
   });
 
@@ -601,6 +777,36 @@ Rect uses width and height.''',
         (((read?['result'] as Map)['contents'] as List).single as Map)['text'],
         'core/objects',
       );
+    },
+  );
+
+  test(
+    'protocol negotiation accepts the 2025-06-18 compatibility boundary',
+    () async {
+      final router = RelGeoMcpJsonRpcRouter(
+        dispatcher: RelGeoMcpToolDispatcher(_handlers()),
+        resources: RelGeoMcpResourceStore(
+          staticResources: <String, McpResourceContent>{
+            'relgeo://spec/index': const McpResourceContent(
+              uri: 'relgeo://spec/index',
+              mimeType: 'text/plain',
+              text: 'core/objects',
+            ),
+          },
+        ),
+      );
+
+      final initialize = await router.handle(<String, Object?>{
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'initialize',
+        'params': <String, Object?>{
+          'protocolVersion': '2025-06-18',
+        },
+      });
+
+      expect((initialize?['result'] as Map)['protocolVersion'], '2025-06-18');
+      expect(router.negotiatedProtocolVersion, '2025-06-18');
     },
   );
 
@@ -902,8 +1108,16 @@ Rect uses width and height.''',
       });
       expect((mismatch?['error'] as Map)['code'], -32602);
       expect(
+        (mismatch?['error'] as Map)['category'],
+        'unsupported-spec-version',
+      );
+      expect(
         ((mismatch?['error'] as Map)['data'] as Map)['availableSpecVersion'],
         '0.5',
+      );
+      expect(
+        ((mismatch?['error'] as Map)['data'] as Map)['diagnosticCode'],
+        'UNSUPPORTED_SPEC_VERSION',
       );
 
       final resourceList = await router.handle(<String, Object?>{
@@ -930,6 +1144,36 @@ Rect uses width and height.''',
       );
     },
   );
+
+  test('no active session has a stable no-session wire category', () async {
+    final router = RelGeoMcpJsonRpcRouter(
+      activeBridge: _NoSessionBridge(),
+      resources: RelGeoMcpResourceStore(activeBridge: _NoSessionBridge()),
+    );
+    await router.handle(<String, Object?>{
+      'jsonrpc': '2.0',
+      'id': 1,
+      'method': 'initialize',
+      'params': <String, Object?>{
+        'protocolVersion': RelGeoMcpJsonRpcRouter.protocolVersion,
+      },
+    });
+    await router.handle(<String, Object?>{
+      'jsonrpc': '2.0',
+      'method': 'notifications/initialized',
+    });
+
+    final response = await router.handle(<String, Object?>{
+      'jsonrpc': '2.0',
+      'id': 2,
+      'method': 'tools/call',
+      'params': <String, Object?>{
+        'name': 'relgeo_get_active_document',
+        'arguments': const <String, Object?>{},
+      },
+    });
+    expect((response?['error'] as Map)['category'], 'no-session');
+  });
 
   test(
     'document edit tool is opt-in and applies through the active bridge',
@@ -1037,6 +1281,66 @@ Rect uses width and height.''',
       expect((output['snapshot'] as Map)['revision'], 3);
     },
   );
+
+  test('edit result states remain distinct across the JSON-RPC wire', () async {
+    final expected = <DocumentEditStatus, String>{
+      DocumentEditStatus.applied: 'applied',
+      DocumentEditStatus.noOp: 'no-op',
+      DocumentEditStatus.stale: 'stale',
+      DocumentEditStatus.rejected: 'rejected',
+      DocumentEditStatus.failed: 'failed',
+      DocumentEditStatus.cancelled: 'cancelled',
+    };
+
+    for (final entry in expected.entries) {
+      final bridge = _Bridge(
+        applyResult: (_) => DocumentEditResult(status: entry.key),
+      );
+      final router = RelGeoMcpJsonRpcRouter(
+        activeBridge: bridge,
+        allowDocumentEdits: true,
+        resources: RelGeoMcpResourceStore(activeBridge: bridge),
+      );
+      await router.handle(<String, Object?>{
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'initialize',
+        'params': <String, Object?>{
+          'protocolVersion': RelGeoMcpJsonRpcRouter.protocolVersion,
+        },
+      });
+      await router.handle(<String, Object?>{
+        'jsonrpc': '2.0',
+        'method': 'notifications/initialized',
+      });
+
+      final response = await router.handle(<String, Object?>{
+        'jsonrpc': '2.0',
+        'id': 2,
+        'method': 'tools/call',
+        'params': <String, Object?>{
+          'name': 'relgeo_apply_document_edit',
+          'arguments': <String, Object?>{
+            'baseDocumentId': 'doc-1',
+            'baseRevision': 3,
+            'summary': 'Wire result state',
+            'edits': <Object?>[
+              <String, Object?>{
+                'range': <String, Object?>{'start': 9, 'end': 11},
+                'replacement': '[]',
+              },
+            ],
+          },
+        },
+      });
+
+      expect(
+        ((response?['result'] as Map)['structuredContent'] as Map)['status'],
+        entry.value,
+        reason: entry.key.name,
+      );
+    }
+  });
 
   test('cancelled edit cannot commit after the abort boundary', () async {
     final gate = Completer<void>();

@@ -19,6 +19,7 @@ void main() {
       'source': input.source,
       'sourceKind': 'proposal',
       'specVersion': '0.5',
+      'validationTarget': 'structural',
       'includeInfo': false,
     });
     expect(
@@ -63,7 +64,7 @@ void main() {
       expect((json['diagnostics'] as List<Object?>).single, isA<Map>());
       expect(
         ((json['diagnostics'] as List<Object?>).single as Map)['origin'],
-        'languageService',
+        'language-service',
       );
       expect(
         ((json['diagnostics'] as List<Object?>).single as Map)['phase'],
@@ -108,6 +109,81 @@ void main() {
     expect(result.toJson()['identity'], identity.toJson());
     expect(result.toJson()['readiness'], 'semantically-valid');
     expect(result.toJson()['recoveryState'], 'recovered');
+  });
+
+  test('contract exposes the shared compatibility and error vocabulary', () {
+    expect(relGeoMcpContractRevision, 'mcp-contract-2026-11-12-r1');
+    expect(relGeoCompatibilityLine, '0.5');
+    expect(relGeoLanguageServiceProtocolVersion, '0.2');
+    expect(relGeoPositionEncoding, 'utf-16');
+    expect(classifyMcpSpecVersion('0.5'), McpSpecVersionSupport.active);
+    expect(
+      classifyMcpSpecVersion('0.4'),
+      McpSpecVersionSupport.supportedLegacy,
+    );
+    expect(
+      McpErrorCategory.unsupportedSpecVersion.wireValue,
+      'unsupported-spec-version',
+    );
+    expect(relGeoUnsupportedSpecVersionCode, 'UNSUPPORTED_SPEC_VERSION');
+  });
+
+  test('shared authoring context and domain errors remain lossless', () {
+    const identity = McpLanguageServiceIdentity(
+      documentId: 'doc-1',
+      version: 4,
+      requestId: 'req-4',
+      specVersion: '0.5',
+      sourceRevision: 'rev-4',
+    );
+    const context = McpSharedAuthoringContext(
+      identity: identity,
+      sourceKind: SourceArtifactKind.proposal,
+    );
+    expect(context.matches(context), isTrue);
+    expect(context.toJson()['sourceKind'], 'proposal');
+
+    const error = McpDomainError(
+      code: 'RESOLVE_ERROR',
+      message: 'Unknown object',
+      severity: DiagnosticSeverity.error,
+      origin: McpProvenanceSource.core,
+      phase: 'resolve',
+      path: 'objects.missing',
+    );
+    expect(error.toJson()['code'], 'RESOLVE_ERROR');
+    expect(error.toJson()['origin'], 'core');
+    expect(error.toJson()['phase'], 'resolve');
+    expect(error.toJson()['path'], 'objects.missing');
+  });
+
+  test('transport and host status contracts do not expose bearer tokens', () {
+    const loopback = McpTransportContract(
+      profile: McpTransportProfile.streamableHttpLoopback,
+    );
+    expect(loopback.validate(), isEmpty);
+    expect(
+      const McpTransportContract(
+        profile: McpTransportProfile.streamableHttpLoopback,
+        allowRemoteClients: true,
+      ).validate(),
+      isNotEmpty,
+    );
+
+    final session = McpServerSession(
+      policy: const McpSecurityPolicy(enabled: true),
+    );
+    session.start();
+    final status = session.status(
+      endpoint: 'http://127.0.0.1:1234/mcp',
+      connectedClients: 1,
+      activeRequests: 2,
+    );
+    expect(status.toJson()['connectedClients'], 1);
+    expect(status.toJson()['activeRequests'], 2);
+    expect(status.toJson()['contractRevision'], relGeoMcpContractRevision);
+    expect(status.toJson()['token'], '<redacted>');
+    expect(McpErrorCategory.noSession.wireValue, 'no-session');
   });
 
   test('resource URI parser accepts only canonical resources', () {
@@ -195,6 +271,42 @@ void main() {
     );
     expect(website.isNormative, isFalse);
     expect(specProvenance.isNormative, isTrue);
+  });
+
+  test('source proposal validates its provenance chain at the boundary', () {
+    const proposal = SourceProposal(
+      source: 'objects: {}',
+      summary: 'Use the objects rule',
+      basedOn: <McpProvenance>[specProvenance],
+    );
+    proposal.validateForRequest(
+      specVersion: '0.5',
+      requireNormativeBasis: true,
+    );
+
+    expect(
+      () => proposal.validateForRequest(specVersion: '0.4'),
+      throwsFormatException,
+    );
+    const websiteProposal = SourceProposal(
+      source: 'objects: {}',
+      summary: 'Draft from an informative page',
+      basedOn: <McpProvenance>[
+        McpProvenance(
+          source: McpProvenanceSource.website,
+          sourceUrl: 'https://relgeo.github.io/docs',
+          specVersion: '0.5',
+          revision: 'site-rev',
+        ),
+      ],
+    );
+    expect(
+      () => websiteProposal.validateForRequest(
+        specVersion: '0.5',
+        requireNormativeBasis: true,
+      ),
+      throwsFormatException,
+    );
   });
 
   test('full-spec section IDs are stable, relative, and URI-safe', () {

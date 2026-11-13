@@ -9,15 +9,17 @@ Future<void> main(List<String> args) async {
   stdout.writeln('stdio fixture conformance: PASS');
   await _runRemoteHostGuard();
   stdout.writeln('remote bind guard: PASS');
-  if (args.contains('--stdio-only')) return;
+  if (args.contains('--stdio-only')) {
+    exit(0);
+  }
   try {
     await _runHttp();
   } catch (error) {
     stderr.writeln('streamable-http fixture conformance: NOT RUN: $error');
-    exitCode = 2;
-    return;
+    exit(2);
   }
   stdout.writeln('stdio + streamable-http fixture conformance: PASS');
+  exit(0);
 }
 
 Future<void> _runStdio() async {

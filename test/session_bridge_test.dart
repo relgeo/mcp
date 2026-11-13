@@ -176,6 +176,11 @@ void main() {
     expect(failed.status, DocumentEditStatus.failed);
     expect(failed.toJson()['newRevision'], isNull);
 
+    final noOp = DocumentEditResult.noOp(snapshot: snapshot);
+    expect(noOp.status, DocumentEditStatus.noOp);
+    expect(noOp.toJson()['status'], 'no-op');
+    expect(noOp.toJson()['newRevision'], isNull);
+
     final token = McpCancellationToken()..cancel('server stopped');
     expect(token.isCancelled, isTrue);
     expect(token.reason, 'server stopped');

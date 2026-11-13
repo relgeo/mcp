@@ -48,19 +48,23 @@ Parameters define named inputs.''',
 );
 
 void main() {
-  test('parses stable anchors, parent headings, and complete section content', () {
-    final index = _index();
-    final rect = index.sections.singleWhere(
-      (section) => section.id.value == 'geometry/14-geometry-objects.md#143-rect',
-    );
+  test(
+    'parses stable anchors, parent headings, and complete section content',
+    () {
+      final index = _index();
+      final rect = index.sections.singleWhere(
+        (section) =>
+            section.id.value == 'geometry/14-geometry-objects.md#143-rect',
+      );
 
-    expect(rect.parentHeadings, <String>['14. Geometry Objects']);
-    expect(rect.content, contains('Rect represents a rectangle'));
-    expect(rect.content, isNot(contains('14.4 Circle')));
-    expect(rect.content, contains('## Not a section'));
-    expect(rect.provenance.isNormative, isTrue);
-    expect(rect.provenance.revision, 'spec-revision');
-  });
+      expect(rect.parentHeadings, <String>['14. Geometry Objects']);
+      expect(rect.content, contains('Rect represents a rectangle'));
+      expect(rect.content, isNot(contains('14.4 Circle')));
+      expect(rect.content, contains('## Not a section'));
+      expect(rect.provenance.isNormative, isTrue);
+      expect(rect.provenance.revision, 'spec-revision');
+    },
+  );
 
   test('normalizes query terms and returns deterministic ranked matches', () {
     final index = _index();

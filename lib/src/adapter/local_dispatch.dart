@@ -7,15 +7,22 @@ import '../spec/spec_index.dart';
 
 /// A protocol-level invalid request or method error.
 class McpDispatchException implements Exception {
-  const McpDispatchException(this.code, this.message, {this.data});
+  const McpDispatchException(
+    this.code,
+    this.message, {
+    this.data,
+    this.category,
+  });
 
   final int code;
   final String message;
   final Map<String, Object?>? data;
+  final McpErrorCategory? category;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'code': code,
     'message': message,
+    if (category != null) 'category': category!.wireValue,
     if (data != null) 'data': data,
   };
 
@@ -286,6 +293,7 @@ class RelGeoMcpResourceStore {
           throw const McpDispatchException(
             -32001,
             'No active document session is connected',
+            category: McpErrorCategory.noSession,
           );
         }
         final snapshot = await bridge.getActiveDocument();
@@ -293,6 +301,7 @@ class RelGeoMcpResourceStore {
           throw const McpDispatchException(
             -32001,
             'No active document session is connected',
+            category: McpErrorCategory.noSession,
           );
         }
         return McpResourceContent(
@@ -306,6 +315,7 @@ class RelGeoMcpResourceStore {
           throw const McpDispatchException(
             -32001,
             'No active document session is connected',
+            category: McpErrorCategory.noSession,
           );
         }
         final diagnostics = await bridge.getDiagnostics();
@@ -601,7 +611,10 @@ class RelGeoMcpToolDispatcher {
           () => _requireHandlers(name).renderSource(renderInput),
         );
         _guardRender(renderInput, renderResult);
-        return renderResult.toJson();
+        return renderResult
+            .withSheetIdIfMissing(renderInput.sheetId)
+            .withViewIdIfMissing(renderInput.viewId)
+            .toJson();
       default:
         throw McpDispatchException(
           -32601,
@@ -680,6 +693,14 @@ class RelGeoMcpToolDispatcher {
         );
       }
       _guardProvenance(example.provenance, input.specVersion);
+      if (example.validationProvenance != null) {
+        _guardProvenance(example.validationProvenance!, input.specVersion);
+      }
+      if (example.semanticallyValid == false) {
+        throw _ownerContractError(
+          'getExamples returned an example that failed semantic validation',
+        );
+      }
     }
   }
 
@@ -701,6 +722,9 @@ class RelGeoMcpToolDispatcher {
         throw _ownerContractError(
           'completeSource returned a proposal without label or insertText',
         );
+      }
+      for (final provenance in item.basedOn) {
+        _guardProvenance(provenance, input.specVersion);
       }
       if (item.label.length > McpReadOnlyBounds.maxCompletionLabelCodeUnits ||
           item.insertText.length >
@@ -769,11 +793,30 @@ class RelGeoMcpToolDispatcher {
         maximum: McpReadOnlyBounds.maxExampleSourceCodeUnits,
       );
     }
+    if (result.code != null && result.code != input.code) {
+      throw _ownerContractError(
+        'explainDiagnostic returned a different diagnostic code',
+      );
+    }
   }
 
   static void _guardRender(RenderSourceInput input, RenderResult result) {
     if (result.format != input.format) {
       throw _ownerContractError('renderSource returned a different format');
+    }
+    if (input.sheetId != null &&
+        result.sheetId != null &&
+        result.sheetId != input.sheetId) {
+      throw _ownerContractError(
+        'renderSource returned a different sheet target',
+      );
+    }
+    if (input.viewId != null &&
+        result.viewId != null &&
+        result.viewId != input.viewId) {
+      throw _ownerContractError(
+        'renderSource returned a different view target',
+      );
     }
     if (result.content.length > McpReadOnlyBounds.maxRenderedCodeUnits) {
       throw _ownerBoundsError(
@@ -813,6 +856,7 @@ class RelGeoMcpToolDispatcher {
       McpDispatchException(
         -32005,
         message,
+        category: McpErrorCategory.ownerContract,
         data: <String, Object?>{'category': 'owner-contract'},
       );
 
@@ -828,6 +872,7 @@ class RelGeoMcpToolDispatcher {
       throw McpDispatchException(
         -32006,
         'Owner implementation failed for $tool',
+        category: McpErrorCategory.ownerFailure,
         data: <String, Object?>{'category': 'owner-failure', 'tool': tool},
       );
     }
@@ -839,6 +884,7 @@ class RelGeoMcpToolDispatcher {
   }) => McpDispatchException(
     -32005,
     message,
+    category: McpErrorCategory.ownerBounds,
     data: <String, Object?>{'category': 'owner-bounds', 'maximum': maximum},
   );
 
@@ -846,6 +892,7 @@ class RelGeoMcpToolDispatcher {
       McpDispatchException(
         -32001,
         'Full RelGeo spec snapshot is unavailable for $tool',
+        category: McpErrorCategory.unavailable,
         data: <String, Object?>{
           'tool': tool,
           'sourceOfTruth': 'spec/id',
@@ -859,6 +906,7 @@ class RelGeoMcpToolDispatcher {
     throw McpDispatchException(
       -32001,
       'RelGeo tool implementation is unavailable for $tool',
+      category: McpErrorCategory.unavailable,
     );
   }
 
@@ -867,7 +915,9 @@ class RelGeoMcpToolDispatcher {
   ) => McpDispatchException(
     -32602,
     error.toString(),
+    category: McpErrorCategory.unsupportedSpecVersion,
     data: <String, Object?>{
+      'diagnosticCode': relGeoUnsupportedSpecVersionCode,
       'requestedSpecVersion': error.requested,
       'availableSpecVersion': error.available,
     },
@@ -878,6 +928,7 @@ class RelGeoMcpToolDispatcher {
   ) => McpDispatchException(
     -32004,
     error.toString(),
+    category: McpErrorCategory.notFound,
     data: <String, Object?>{'sectionId': error.sectionId},
   );
 
@@ -998,6 +1049,7 @@ class RelGeoMcpToolDispatcher {
       'source',
       'sourceKind',
       'specVersion',
+      'validationTarget',
       'includeInfo',
       'identity',
     });
@@ -1016,6 +1068,19 @@ class RelGeoMcpToolDispatcher {
     if (includeInfo != null && includeInfo is! bool) {
       throw const McpDispatchException(-32602, 'includeInfo must be a boolean');
     }
+    final validationTargetValue =
+        _optionalString(args, 'validationTarget') ?? 'structural';
+    final validationTarget = McpValidationTarget.values.where(
+      (item) => item.wireValue == validationTargetValue,
+    );
+    if (validationTarget.isEmpty) {
+      throw McpDispatchException(
+        -32602,
+        'validationTarget must be structural, semantic, or resolve-ready',
+        category: McpErrorCategory.invalidRequest,
+        data: <String, Object?>{'validationTarget': validationTargetValue},
+      );
+    }
     return ValidateSourceInput(
       source: _requiredBoundedString(
         args,
@@ -1024,6 +1089,7 @@ class RelGeoMcpToolDispatcher {
       ),
       sourceKind: sourceKind.first,
       specVersion: _optionalVersion(args),
+      validationTarget: validationTarget.first,
       includeInfo: includeInfo as bool? ?? false,
       identity: _languageServiceIdentity(
         args,
@@ -1048,6 +1114,9 @@ class RelGeoMcpToolDispatcher {
       'source',
       'format',
       'sheetId',
+      'viewId',
+      'sourceKind',
+      'identity',
       'specVersion',
     });
     final format = _optionalString(args, 'format') ?? 'svg';
@@ -1058,6 +1127,18 @@ class RelGeoMcpToolDispatcher {
         data: <String, Object?>{'format': format},
       );
     }
+    final kind = _optionalString(args, 'sourceKind') ?? 'input';
+    final sourceKinds = SourceArtifactKind.values.where(
+      (item) => item.name == kind,
+    );
+    if (sourceKinds.isEmpty) {
+      throw McpDispatchException(
+        -32602,
+        'sourceKind must be input, proposal, or activeDocument',
+        data: <String, Object?>{'sourceKind': kind},
+      );
+    }
+    final specVersion = _optionalVersion(args);
     return RenderSourceInput(
       source: _requiredBoundedString(
         args,
@@ -1066,7 +1147,10 @@ class RelGeoMcpToolDispatcher {
       ),
       format: RenderFormat.svg,
       sheetId: _optionalString(args, 'sheetId'),
-      specVersion: _optionalVersion(args),
+      viewId: _optionalString(args, 'viewId'),
+      sourceKind: sourceKinds.first,
+      identity: _languageServiceIdentity(args, specVersion: specVersion),
+      specVersion: specVersion,
     );
   }
 
@@ -1148,8 +1232,24 @@ class RelGeoMcpToolDispatcher {
     return value;
   }
 
-  static String _optionalVersion(Map<String, Object?> args) =>
-      _optionalString(args, 'specVersion') ?? relGeoMvpSpecVersion;
+  static String _optionalVersion(Map<String, Object?> args) {
+    final version =
+        _optionalString(args, 'specVersion') ?? relGeoMvpSpecVersion;
+    if (version != relGeoMvpSpecVersion) {
+      throw McpDispatchException(
+        -32602,
+        'Unsupported RelGeo spec version: $version',
+        category: McpErrorCategory.unsupportedSpecVersion,
+        data: <String, Object?>{
+          'diagnosticCode': relGeoUnsupportedSpecVersionCode,
+          'requestedSpecVersion': version,
+          'availableSpecVersion': relGeoMvpSpecVersion,
+          'supportClass': classifyMcpSpecVersion(version).name,
+        },
+      );
+    }
+    return version;
+  }
 
   static McpLanguageServiceIdentity? _languageServiceIdentity(
     Map<String, Object?> args, {
@@ -1166,18 +1266,54 @@ class RelGeoMcpToolDispatcher {
       'protocolVersion',
       'positionEncoding',
     });
+    final identitySpecVersion =
+        _optionalString(identity, 'specVersion') ?? specVersion;
+    final protocolVersion =
+        _optionalString(identity, 'protocolVersion') ??
+        relGeoLanguageServiceProtocolVersion;
+    final positionEncoding =
+        _optionalString(identity, 'positionEncoding') ?? relGeoPositionEncoding;
+    if (identitySpecVersion != specVersion) {
+      throw McpDispatchException(
+        -32602,
+        'identity.specVersion must match the request specVersion',
+        category: McpErrorCategory.invalidRequest,
+        data: <String, Object?>{
+          'requestedSpecVersion': specVersion,
+          'identitySpecVersion': identitySpecVersion,
+        },
+      );
+    }
+    if (protocolVersion != relGeoLanguageServiceProtocolVersion) {
+      throw McpDispatchException(
+        -32602,
+        'Unsupported language-service protocol version: $protocolVersion',
+        category: McpErrorCategory.unsupportedProtocolVersion,
+        data: <String, Object?>{
+          'requested': protocolVersion,
+          'supported': <String>[relGeoLanguageServiceProtocolVersion],
+        },
+      );
+    }
+    if (positionEncoding != relGeoPositionEncoding) {
+      throw McpDispatchException(
+        -32602,
+        'Unsupported position encoding: $positionEncoding',
+        category: McpErrorCategory.invalidRequest,
+        data: <String, Object?>{
+          'requested': positionEncoding,
+          'supported': relGeoPositionEncoding,
+        },
+      );
+    }
     return McpLanguageServiceIdentity(
       documentId: _requiredString(identity, 'documentId'),
       version: _requiredInt(identity, 'version', 0),
       requestId: _requiredString(identity, 'requestId'),
-      specVersion: _optionalString(identity, 'specVersion') ?? specVersion,
+      specVersion: identitySpecVersion,
       sourceRevision: _optionalString(identity, 'sourceRevision'),
-      protocolVersion:
-          _optionalString(identity, 'protocolVersion') ??
-          relGeoLanguageServiceProtocolVersion,
-      positionEncoding:
-          _optionalString(identity, 'positionEncoding') ??
-          relGeoPositionEncoding,
+      protocolVersion: protocolVersion,
+      positionEncoding: positionEncoding,
     );
   }
 
@@ -1310,6 +1446,7 @@ class RelGeoMcpJsonRpcRouter {
           error: McpDispatchException(
             -32602,
             'Unsupported protocol version',
+            category: McpErrorCategory.unsupportedProtocolVersion,
             data: <String, Object?>{
               'supported': supportedProtocolVersions,
               'requested': requested,
@@ -1348,7 +1485,11 @@ class RelGeoMcpJsonRpcRouter {
       return _response(
         hasId,
         id,
-        error: const McpDispatchException(-32002, 'Server not initialized'),
+        error: const McpDispatchException(
+          -32002,
+          'Server not initialized',
+          category: McpErrorCategory.notInitialized,
+        ),
       );
     }
 
@@ -1499,6 +1640,7 @@ class RelGeoMcpJsonRpcRouter {
               throw const McpDispatchException(
                 -32001,
                 'No active document session is connected',
+                category: McpErrorCategory.noSession,
               );
             }
             output = snapshot.toJson();
@@ -1521,6 +1663,7 @@ class RelGeoMcpJsonRpcRouter {
               throw const McpDispatchException(
                 -32001,
                 'No active document session is connected',
+                category: McpErrorCategory.noSession,
               );
             }
             output = snapshot.toJson();
@@ -1585,6 +1728,7 @@ class RelGeoMcpJsonRpcRouter {
         error: McpDispatchException(
           -32800,
           error.message,
+          category: McpErrorCategory.cancelled,
           data: <String, Object?>{'category': 'request-cancelled'},
         ),
       );
@@ -2169,6 +2313,12 @@ objects:
       throw McpDispatchException(
         -32602,
         'Desktop syntax guidance supports RelGeo $relGeoMvpSpecVersion only',
+        category: McpErrorCategory.unsupportedSpecVersion,
+        data: <String, Object?>{
+          'diagnosticCode': relGeoUnsupportedSpecVersionCode,
+          'requestedSpecVersion': specVersion,
+          'availableSpecVersion': relGeoMvpSpecVersion,
+        },
       );
     }
   }

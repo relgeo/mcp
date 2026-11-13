@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'contract_revision.dart';
+
 /// The smallest source range understood by the session bridge.
 ///
 /// Offsets use Dart string (UTF-16 code-unit) indices so the same range can be
@@ -44,6 +46,19 @@ enum DiagnosticSeverity { error, warning, info }
 
 enum DocumentationSource { spec, website, example }
 
+extension DocumentationSourceJson on DocumentationSource {
+  String get wireValue {
+    switch (this) {
+      case DocumentationSource.spec:
+        return 'spec';
+      case DocumentationSource.website:
+        return 'website';
+      case DocumentationSource.example:
+        return 'example';
+    }
+  }
+}
+
 /// Provenance attached to every future spec/example resource result.
 class DocumentationProvenance {
   const DocumentationProvenance({
@@ -64,7 +79,7 @@ class DocumentationProvenance {
   bool get isNormative => source == DocumentationSource.spec;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'source': source.name,
+    'source': source.wireValue,
     'sourceUrl': sourceUrl,
     'specVersion': specVersion,
     'revision': revision,
@@ -252,7 +267,24 @@ class DocumentEditProposal {
   }
 }
 
-enum DocumentEditStatus { review, applied, stale, rejected, failed, cancelled }
+/// Outcome of a document proposal.
+///
+/// `noOp` is deliberately distinct from `applied`: the proposal was valid and
+/// already describes the current source, so the host must not create an undo
+/// entry or advance the document revision.
+enum DocumentEditStatus {
+  review,
+  applied,
+  noOp,
+  stale,
+  rejected,
+  failed,
+  cancelled,
+}
+
+extension DocumentEditStatusJson on DocumentEditStatus {
+  String get wireValue => this == DocumentEditStatus.noOp ? 'no-op' : name;
+}
 
 /// Cooperative cancellation boundary for one in-flight MCP request.
 ///
@@ -317,6 +349,15 @@ class DocumentEditResult {
          diagnostics: diagnostics,
        );
 
+  const DocumentEditResult.noOp({
+    ActiveDocumentSnapshot? snapshot,
+    List<DocumentDiagnostic> diagnostics = const <DocumentDiagnostic>[],
+  }) : this(
+         status: DocumentEditStatus.noOp,
+         snapshot: snapshot,
+         diagnostics: diagnostics,
+       );
+
   const DocumentEditResult.stale({
     String? message,
     List<DocumentDiagnostic> diagnostics = const <DocumentDiagnostic>[],
@@ -361,7 +402,7 @@ class DocumentEditResult {
   final List<DocumentDiagnostic> diagnostics;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'status': status.name,
+    'status': status.wireValue,
     'proposal': proposal?.toJson(),
     'newRevision': newRevision,
     'message': message,
@@ -547,6 +588,27 @@ class McpServerSession {
 
   bool get isRunning => _running;
 
+  McpServerStatus status({
+    String? endpoint,
+    int connectedClients = 0,
+    int activeRequests = 0,
+    McpPermission? permission,
+  }) {
+    if (connectedClients < 0) {
+      throw ArgumentError.value(connectedClients, 'connectedClients');
+    }
+    if (activeRequests < 0) {
+      throw ArgumentError.value(activeRequests, 'activeRequests');
+    }
+    return McpServerStatus(
+      running: _running,
+      endpoint: endpoint,
+      connectedClients: connectedClients,
+      activeRequests: activeRequests,
+      permission: permission,
+    );
+  }
+
   void start() {
     if (_running) return;
     if (!policy.enabled) {
@@ -585,4 +647,40 @@ class McpServerSession {
       now: now,
     );
   }
+}
+
+/// Host status is safe to expose in a UI or capability response. It never
+/// serializes the bearer token itself.
+class McpServerStatus {
+  const McpServerStatus({
+    required this.running,
+    required this.connectedClients,
+    this.activeRequests = 0,
+    this.endpoint,
+    this.permission,
+    this.contractRevision = relGeoMcpContractRevision,
+  }) : assert(connectedClients >= 0),
+       assert(activeRequests >= 0);
+
+  final bool running;
+  final String? endpoint;
+  final int connectedClients;
+
+  /// Number of currently authorized HTTP requests.
+  ///
+  /// This is deliberately separate from [connectedClients]: the embedded
+  /// HTTP host cannot infer durable client identity from bearer requests.
+  final int activeRequests;
+  final McpPermission? permission;
+  final String contractRevision;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'running': running,
+    'endpoint': endpoint,
+    'connectedClients': connectedClients,
+    'activeRequests': activeRequests,
+    'contractRevision': contractRevision,
+    if (permission != null) 'permission': permission!.name,
+    'token': '<redacted>',
+  };
 }
