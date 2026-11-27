@@ -27,18 +27,30 @@ class DocumentDiagnostic {
     required this.message,
     required this.severity,
     this.range,
+    this.phase,
+    this.path,
+    this.origin,
+    this.sourceRevision,
   });
 
   final String code;
   final String message;
   final DiagnosticSeverity severity;
   final SourceRange? range;
+  final String? phase;
+  final String? path;
+  final String? origin;
+  final String? sourceRevision;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'code': code,
     'message': message,
     'severity': severity.name,
     'range': range?.toJson(),
+    if (phase != null) 'phase': phase!,
+    if (path != null) 'path': path!,
+    if (origin != null) 'origin': origin!,
+    if (sourceRevision != null) 'sourceRevision': sourceRevision!,
   };
 }
 

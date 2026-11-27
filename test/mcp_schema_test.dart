@@ -112,7 +112,7 @@ void main() {
   });
 
   test('contract exposes the shared compatibility and error vocabulary', () {
-    expect(relGeoMcpContractRevision, 'mcp-contract-2026-11-12-r1');
+    expect(relGeoMcpContractRevision, 'mcp-contract-2026-11-12-r2');
     expect(relGeoCompatibilityLine, '0.5');
     expect(relGeoLanguageServiceProtocolVersion, '0.2');
     expect(relGeoPositionEncoding, 'utf-16');
@@ -126,6 +126,29 @@ void main() {
       'unsupported-spec-version',
     );
     expect(relGeoUnsupportedSpecVersionCode, 'UNSUPPORTED_SPEC_VERSION');
+  });
+
+  test('active-document diagnostics preserve code path phase and source revision', () {
+    const diagnostic = DocumentDiagnostic(
+      code: 'UNKNOWN_IDENTIFIER',
+      message: 'missing.center',
+      severity: DiagnosticSeverity.error,
+      phase: 'resolve',
+      path: 'objects.broken.center',
+      origin: 'activeDocument',
+      sourceRevision: 'doc-revision-3',
+    );
+
+    expect(diagnostic.toJson(), <String, Object?>{
+      'code': 'UNKNOWN_IDENTIFIER',
+      'message': 'missing.center',
+      'severity': 'error',
+      'range': null,
+      'phase': 'resolve',
+      'path': 'objects.broken.center',
+      'origin': 'activeDocument',
+      'sourceRevision': 'doc-revision-3',
+    });
   });
 
   test('shared authoring context and domain errors remain lossless', () {

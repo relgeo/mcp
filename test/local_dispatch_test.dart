@@ -116,6 +116,10 @@ class _Bridge implements RelGeoAgentBridge {
           code: 'RG001',
           message: 'Example diagnostic',
           severity: DiagnosticSeverity.warning,
+          phase: 'validate',
+          path: 'objects.example',
+          origin: 'activeDocument',
+          sourceRevision: 'doc-revision-3',
         ),
       ];
 
