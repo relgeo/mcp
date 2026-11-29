@@ -20,12 +20,21 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: mcp
+        working-directory: workspace/mcp
     steps:
+      - name: Check out workspace fixtures
+        uses: actions/checkout@v7
+        with:
+          repository: relgeo/workspace
+          ref: main
+          path: workspace
+          sparse-checkout: fixtures
+          sparse-checkout-cone-mode: false
+
       - name: Check out source
         uses: actions/checkout@v7
         with:
-          path: mcp
+          path: workspace/mcp
 
       - name: Set up Dart
         uses: dart-lang/setup-dart@v1
