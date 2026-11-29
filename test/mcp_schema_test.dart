@@ -128,28 +128,31 @@ void main() {
     expect(relGeoUnsupportedSpecVersionCode, 'UNSUPPORTED_SPEC_VERSION');
   });
 
-  test('active-document diagnostics preserve code path phase and source revision', () {
-    const diagnostic = DocumentDiagnostic(
-      code: 'UNKNOWN_IDENTIFIER',
-      message: 'missing.center',
-      severity: DiagnosticSeverity.error,
-      phase: 'resolve',
-      path: 'objects.broken.center',
-      origin: 'activeDocument',
-      sourceRevision: 'doc-revision-3',
-    );
+  test(
+    'active-document diagnostics preserve code path phase and source revision',
+    () {
+      const diagnostic = DocumentDiagnostic(
+        code: 'UNKNOWN_IDENTIFIER',
+        message: 'missing.center',
+        severity: DiagnosticSeverity.error,
+        phase: 'resolve',
+        path: 'objects.broken.center',
+        origin: 'activeDocument',
+        sourceRevision: 'doc-revision-3',
+      );
 
-    expect(diagnostic.toJson(), <String, Object?>{
-      'code': 'UNKNOWN_IDENTIFIER',
-      'message': 'missing.center',
-      'severity': 'error',
-      'range': null,
-      'phase': 'resolve',
-      'path': 'objects.broken.center',
-      'origin': 'activeDocument',
-      'sourceRevision': 'doc-revision-3',
-    });
-  });
+      expect(diagnostic.toJson(), <String, Object?>{
+        'code': 'UNKNOWN_IDENTIFIER',
+        'message': 'missing.center',
+        'severity': 'error',
+        'range': null,
+        'phase': 'resolve',
+        'path': 'objects.broken.center',
+        'origin': 'activeDocument',
+        'sourceRevision': 'doc-revision-3',
+      });
+    },
+  );
 
   test('shared authoring context and domain errors remain lossless', () {
     const identity = McpLanguageServiceIdentity(

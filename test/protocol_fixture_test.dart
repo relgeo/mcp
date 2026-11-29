@@ -111,8 +111,9 @@ void main() {
   });
 
   test('setup compatibility fixture pins local and unavailable boundaries', () {
-    final fixtureFile =
-        File('../fixtures/mcp/setup-operations-compatibility-cases.json');
+    final fixtureFile = File(
+      '../fixtures/mcp/setup-operations-compatibility-cases.json',
+    );
     expect(fixtureFile.existsSync(), isTrue);
 
     final fixture =
