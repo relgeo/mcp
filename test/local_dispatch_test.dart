@@ -804,9 +804,7 @@ Rect uses width and height.''',
         'jsonrpc': '2.0',
         'id': 1,
         'method': 'initialize',
-        'params': <String, Object?>{
-          'protocolVersion': '2025-06-18',
-        },
+        'params': <String, Object?>{'protocolVersion': '2025-06-18'},
       });
 
       expect((initialize?['result'] as Map)['protocolVersion'], '2025-06-18');
