@@ -671,8 +671,8 @@ const relGeoSpecSearchFixtures = <SpecSearchFixture>[
     id: 'presentation',
     query: 'dimension annotation views sheets',
     expectedSectionIds: <String>[
-      'presentation/22-dimension.md#22-dimension-objects',
-      'presentation/23-annotation.md#23-annotation-objects',
+      'presentation/22-dimension.md#221-linear-dimension',
+      'presentation/23-annotation.md#231-basic-annotation',
       'presentation/25-views-sheets.md#25-views-and-sheets',
     ],
   ),
