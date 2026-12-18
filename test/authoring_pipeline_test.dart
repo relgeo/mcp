@@ -98,6 +98,70 @@ void main() {
     },
   );
 
+  test(
+    'Boolean result diagnostics retain code path phase and spec version through MCP',
+    () async {
+      const source = '''
+version: 0.5
+objects:
+  base:
+    type: rect
+    size: [10, 10]
+  result:
+    type: boolean
+    operation: subtract
+    base: base
+    tools: [missing]
+    result:
+      mode: single
+      pick: -1
+''';
+      final pipeline = McpAuthoringPipeline.fromProducers(
+        producerValidateSource: (input, _) => McpProducerValidationResult(
+          source: input.source,
+          sourceKind: input.sourceKind,
+          valid: false,
+          specVersion: input.specVersion,
+          provenance: provenance,
+          diagnostics: const <McpProducerDiagnostic>[
+            McpProducerDiagnostic(
+              code: 'UNKNOWN_REFERENCE',
+              message: 'Unknown Boolean tool reference.',
+              severity: DiagnosticSeverity.error,
+              origin: McpProvenanceSource.core,
+              phase: 'resolve',
+              path: 'objects.result.tools[0]',
+              provenance: provenance,
+            ),
+          ],
+        ),
+        producerCompleteSource: (_, __) => const McpProducerCompletionResult(
+          items: <McpProducerCompletionProposal>[],
+        ),
+        renderSource: (_, __) => throw StateError('not used'),
+        mapDomainError: (_, __) => throw StateError('not used'),
+      );
+
+      final result = await pipeline.validate(
+        const ValidateSourceInput(
+          source: source,
+          sourceKind: SourceArtifactKind.proposal,
+          identity: identity,
+        ),
+        context,
+      );
+
+      expect(result.source, source);
+      expect(result.specVersion, '0.5');
+      expect(result.valid, isFalse);
+      expect(result.diagnostics, hasLength(1));
+      expect(result.diagnostics.single.code, 'UNKNOWN_REFERENCE');
+      expect(result.diagnostics.single.phase, 'resolve');
+      expect(result.diagnostics.single.path, 'objects.result.tools[0]');
+      expect(result.diagnostics.single.provenance, provenance);
+    },
+  );
+
   test('producer completion mapping populates proposal provenance', () async {
     final pipeline = McpAuthoringPipeline.fromProducers(
       producerValidateSource: (_, __) => McpProducerValidationResult(
